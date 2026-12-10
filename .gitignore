@@ -1,2 +1,7 @@
 .venv/
-__pycache__/*.parquet
+__pycache__/
+*.parquet
+.DS_Store
+*.pt
+.pytest_cache/
+*.npz

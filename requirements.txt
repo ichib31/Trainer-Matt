@@ -1,2 +1,8 @@
 numpy==2.5.5
 royalesim==0.1.58
+torch
+pandas
+pyarrow
+datasets
+pytest
+mypy
