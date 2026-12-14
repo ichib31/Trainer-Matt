@@ -5,7 +5,7 @@ from encode import encode
 from agent import act 
 from model import Policy
 from converter import card_map, tower_map
-
+import pandas as pd
 
 card_names = ['HogRider', 'Earthquake', 'Cannon', 'Firecracker',
               'MightyMiner', 'Skeletons', 'ElectroSpirit', 'Log']
@@ -31,6 +31,18 @@ def check_self_play(deck):
         result = b.step(cmds, 10)
     assert json.loads(b.state_json())['game_over'], "game never ended"
 
+card_keys, tower_keys = set(), set()
+
+for pj in pd.read_parquet('hog_eq_replays.parquet')['payload_json']:
+    p = json.loads(pj)
+    for side in ('team', 'opponent'):
+        pl = p["battle"][side]["players"][0]
+        for c in pl['deck']:
+            card_keys.add(c["card_key"])
+        tower_keys.add(pl["tower_card"]["card_key"])
+
+print(len(card_keys), sorted(card_keys))
+print(sorted(tower_keys))
 check_encoder_shapes(deck)
 check_self_play(deck)   
 print("all checks passed")
