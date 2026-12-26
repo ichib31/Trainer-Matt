@@ -4,7 +4,8 @@ from sim import make_battle
 from encode import encode
 from agent import act 
 from model import Policy
-from converter import card_map, tower_map
+from converter import card_map, tower_map, parse_game   
+
 import pandas as pd
 
 card_names = ['HogRider', 'Earthquake', 'Cannon', 'Firecracker',
@@ -41,8 +42,52 @@ for pj in pd.read_parquet('hog_eq_replays.parquet')['payload_json']:
             card_keys.add(c["card_key"])
         tower_keys.add(pl["tower_card"]["card_key"])
 
-print(len(card_keys), sorted(card_keys))
-print(sorted(tower_keys))
-check_encoder_shapes(deck)
-check_self_play(deck)   
-print("all checks passed")
+def check_parse_all():
+    bad = Counter()
+    examples = {}                       # one game id per problem
+
+    def fail(problem, game):
+        bad[problem] += 1
+        examples.setdefault(problem, game["id"])
+
+    payloads = pd.read_parquet("hog_eq_replays.parquet")["payload_json"]
+    for pj in payloads:
+        game = parse_game(pj)
+
+        for side in game["sides"].values():
+            deck_ids = {cid for cid, form, level in side["deck"]}
+            if len(side["deck"]) != 8 or len(deck_ids) != 8:
+                fail("deck size", game)
+
+            ticks = [m[0] for m in side["moves"]]
+            if ticks != sorted(ticks):
+                fail("ticks go backward", game)
+
+            for tick, kind, cid, x, y in side["moves"]:
+                if kind == "play" and cid not in deck_ids:
+                    fail("card not in deck", game)
+                if kind == "ability" and cid is None:
+                    fail("ability without card", game)
+
+        t = game["sides"]["team"]["crowns"]
+        o = game["sides"]["opponent"]["crowns"]
+        if t == o:
+            fail("equal crowns", game)
+        elif (t > o) != (game["result"] == "victory"):
+            fail("result mismatch", game)
+
+    print(len(payloads), "games", dict(bad))
+    print(examples)
+
+def check_card_names():
+    missing = set()
+    for key in card_keys:
+        try:
+            card_map(key)
+        except KeyError as e:
+            missing.add(key, str(e))
+    print("missing: ", missing)
+
+check_card_names()
+check_parse_all()
+

@@ -3,6 +3,7 @@ import json, re
 import royalesim as rs 
 from main import make_battle
 import pandas as pd
+import random, itertools
 
 _b = make_battle()
 CATALOGUE = json.loads(_b.catalogue_json())
@@ -27,7 +28,8 @@ EXCEPTIONS = {
     "flying-machine": "DartBarrell", "zappies": "MiniSparkys",
     "elite-barbarians": "AngryBarbarians", "guards": "SkeletonWarriors",
     "skeleton-barrel": "SkeletonBalloon", "giant-snowball": "Snowball",
-    "void": "DarkMagic", "rune-giant": "GiantBuffer",
+    "void": "DarkMagic", "rune-giant": "GiantBuffer","heal-spirit": "Heal",
+"spirit-empress": "MergeMaiden"
 }   
 
 def card_map(card_key):
@@ -57,8 +59,9 @@ def parse_game(pj):
     for e in sorted(p["events"], key = lambda e: e["source_index"]):
         moves = game["sides"][e["side"]]["moves"]
         tick = e["replay_tick_20hz"]
-        if e["kind"] == 'activate_ability':
-            cid, _ = card_map(e["card_key"])
+        if e["kind"] == 'activate_ability': #this is problematic i need to determine ability card in a roundabout way like 12k ability instances 
+            cands = e.get("ability_source_candidates", [])
+            cid = card_map(cands[0])[0] if len(cands) == 1 else None 
             moves.append((tick, "ability", cid, None, None))
         else:
             cid, _ = card_map(e["card_key"])
@@ -66,11 +69,41 @@ def parse_game(pj):
             moves.append((tick, "play", cid, pos["x"], pos["y"]))
     return game
 
-from pprint import pprint
-pj = pd.read_parquet('hog_eq_replays.parquet')["payload_json"].iloc[0]
-pprint(parse_game(pj))
-a = 5
-b = a
-b += 1
-print(a)
+def cycle_slots(opening, queue, plays):
+    hand = list(opening)
+    queue = list(queue)
+    slots = []
+    for play in plays:
+        if play not in hand:
+            return None
+        idx = hand.index(play)
+        slots.append(idx)
+        hand[idx] = queue.pop(0)
+        queue.append(play)
+
+    return slots 
+
+def find_cycle(deck, plays, tag):
+    if not plays:                          # side never played a card, so any order works
+        return deck[:4], deck[4:]
+    
+    rng = random.Random(tag)
+    first = plays[0]
+    others = [c for c in deck if c != first]
+    
+    guesses = []
+    for three in itertools.combinations(others, 3):
+        remaining = [c for c in others if c not in three]
+        for order in itertools.permutations(remaining):
+            guesses.append(([first, *three], list(order)))
+
+    rng.shuffle(guesses)
+
+    for opening, queue in guesses:
+        rng.shuffle(opening)
+        if cycle_slots(opening, queue, plays) is not None:
+            return opening, queue
+    
+    return None
+
 
