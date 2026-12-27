@@ -4,6 +4,7 @@ import royalesim as rs
 from main import make_battle
 import pandas as pd
 import random, itertools
+from collections import Counter
 
 _b = make_battle()
 CATALOGUE = json.loads(_b.catalogue_json())
@@ -105,5 +106,85 @@ def find_cycle(deck, plays, tag):
             return opening, queue
     
     return None
+
+def setup_battle(game):
+    decks, forms, levels, towers, tower_levels = [], [], [], [], []
+
+    for name in ("team", "opponent"):
+        side = game["sides"][name]
+        plays = [m[2] for m in side["moves"] if m[1] == "play"]
+        deck = [cid for cid, form, level in side["deck"]]
+        opening, queue = find_cycle(deck, plays, game["id"])
+        order = opening + queue
+
+        info = {cid: (form, level) for cid, form, level in side["deck"]}
+        decks.append(order)
+        forms.append([info[cid][0] for cid in order])
+        levels.append([info[cid][1] for cid in order])
+        towers.append(side["tower"][0])
+        tower_levels.append(side["tower"][1])
+
+    b = make_battle()
+    b.reset(seed=0, decks=decks, shuffle=0, start_tick=0,
+            elixir_milli=[6000, 6000], tower_hp=None, spawns=[],
+            forms=forms, levels=levels,
+            tower_troops=towers, tower_levels=tower_levels)
+    return b
+
+def replay(game):
+    b = setup_battle(game)
+    moves = [[m for m in game["sides"][name]["moves"] if m[1] == 'play'] for name in ('team', 'opponent')]
+    presses = [[m for m in game["sides"][name]["moves"] if m[1] == 'ability'] for name in ('team', 'opponent')]
+    waiting = [[], []]
+    stats, lost = Counter(), []
+    last = max(m[0] for side in game["sides"].values() for m in side["moves"])
+
+    for tick in range(min(last+100, 6000)):
+        s = json.loads(b.state_json())
+        if s['game_over']: break
+
+        cmds = []
+        for team in (0,1):
+            while moves[team] and (moves[team][0][0] <= tick): #move due plays into queue 
+                waiting[team].append(moves[team].pop(0))
+            if waiting[team]:
+                due, kind, cid, x, y = waiting[team][0]
+                hand = s["players"][team]["hand"]
+                if cid not in hand:
+                    reason = "NOT_IN_HAND"
+                else:
+                    slot = hand.index(cid)
+                    reason = rs.DEPLOY_REASONS[(b.check_deploy(team, slot, x*18, y*18))]
+                
+                if reason == 'OK':
+                    cmds.append((team, slot, x*18, y*18))
+                    waiting[team].pop(0)
+                    stats["played"] += 1
+                    stats["late"] += tick > due
+                    continue
+                elif tick - due >= 60:
+                    waiting[team].pop(0)
+                    stats["lost"] += 1
+                    lost.append((due, team, CATALOGUE[cid][0], reason))
+                
+            if presses[team] and presses[team][0][0] <= tick:
+                due, kind, cid, x, y = presses[team][0]
+                for k, row in enumerate(s["players"][team]['abilities']):
+                    if cid in (None, row[3]) and b.check_deploy(team, 4+k, 0, 0) == 0:
+                        cmds.append((team, 4+k, 0, 0))
+                        presses[team].pop(0)
+                        stats["ability pressed"] += 1
+                        break
+                else:
+                    if tick - due > 60:
+                        presses[team].pop(0)
+                        stats["ability lost"] += 1
+                    
+
+        for cmd, r in zip(cmds, b.step(cmds, 1)):
+            kind = "ability" if cmd[1] >= 4 else "card"
+            stats[f"{kind} step {rs.DEPLOY_REASONS[r[1]]}"] += 1
+
+    return b, stats, lost
 
 

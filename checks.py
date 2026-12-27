@@ -4,7 +4,7 @@ from sim import make_battle
 from encode import encode
 from agent import act 
 from model import Policy
-from converter import card_map, tower_map, parse_game   
+from converter import card_map, tower_map, parse_game, find_cycle
 
 import pandas as pd
 
@@ -90,4 +90,21 @@ def check_card_names():
 
 check_card_names()
 check_parse_all()
+
+def check_cycles():
+    solved, failed = 0, []
+    for pj in pd.read_parquet("hog_eq_replays.parquet")["payload_json"]:
+        game = parse_game(pj)
+        for name, side in game["sides"].items():
+            deck = [cid for cid, form, level in side["deck"]]
+            plays = [m[2] for m in side["moves"] if m[1] == "play"]
+            if find_cycle(deck, plays, game["id"]) is None:
+                failed.append((game["id"], name))
+            else:
+                solved += 1
+
+    print("solved", solved, "failed", len(failed))
+    print(failed[:5])
+
+check_cycles()
 
