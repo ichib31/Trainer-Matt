@@ -5,6 +5,7 @@ from main import make_battle
 import pandas as pd
 import random, itertools
 from collections import Counter
+from encode import encode
 
 _b = make_battle()
 CATALOGUE = json.loads(_b.catalogue_json())
@@ -131,12 +132,12 @@ def setup_battle(game):
             tower_troops=towers, tower_levels=tower_levels)
     return b
 
-def replay(game):
+def replay(game, record=()):
     b = setup_battle(game)
     moves = [[m for m in game["sides"][name]["moves"] if m[1] == 'play'] for name in ('team', 'opponent')]
     presses = [[m for m in game["sides"][name]["moves"] if m[1] == 'ability'] for name in ('team', 'opponent')]
     waiting = [[], []]
-    stats, lost = Counter(), []
+    stats, lost, examples = Counter(), [], []
     last = max(m[0] for side in game["sides"].values() for m in side["moves"])
 
     for tick in range(min(last+100, 6000)):
@@ -182,9 +183,55 @@ def replay(game):
                     
 
         for cmd, r in zip(cmds, b.step(cmds, 1)):
+            team, slot, x, y = cmd
             kind = "ability" if cmd[1] >= 4 else "card"
             stats[f"{kind} step {rs.DEPLOY_REASONS[r[1]]}"] += 1
 
-    return b, stats, lost
+            if team in record and r[1] == 0:
+                if kind == 'card':
+                    examples.append(make_example(s, team, slot, xy_to_tile(x, y, team)))
+                else:
+                    examples.append(make_example(s, team, ABILITY, -1))
 
+        if tick % 10 == 0:
+            for team in record:
+                acted = any(cmd[0] == team for cmd in cmds)
+                overdue = waiting[team] or (presses[team] and presses[team][0][0] <= tick)
+                if not overdue and not acted:
+                    examples.append(make_example(s, team, WAIT, -1))
+
+
+
+
+    return b, stats, lost, drop_close_waits(examples)
+
+WAIT, ABILITY = 4, 5
+
+def xy_to_tile(x, y, team):
+    col, row = x // rs.SUBTILE, y // rs.SUBTILE
+    if team == 1:
+        col, row = 17 - col, 31 - row
+    return row * 18 + col
+
+def make_example(s, team, which, where):
+    return {"tick": s["tick"], "team": team, "which": which, "where": where, "state": encode(team, s)}
+
+def drop_close_waits(examples):
+    acts = [(ex["team"], ex["tick"]) for ex in examples if ex["which"] != WAIT]
+    kept = []
+    for ex in examples:
+        close = any(team == ex["team"] and abs(tick - ex["tick"]) <= 5 for team, tick in acts)
+        if ex["which"] != WAIT or not close:
+            kept.append(ex)
+    return kept 
+
+df = pd.read_parquet("hog_eq_replays.parquet")
+row = df.iloc[0]
+record = [{"team": 0, "opponent": 1}[side] for side in row["hog_sides"]]
+b, stats, lost, examples = replay(parse_game(row["payload_json"]), record)
+
+print(Counter(ex["which"] for ex in examples))
+for ex in [e for e in examples if e["which"] < 4][:10]:
+    card = ex["state"][3][ex["which"]] - 1        # state[3] = hand_ids
+    print(ex["tick"], CATALOGUE[card][0], divmod(ex["where"], 18))   # (row, col)
 
